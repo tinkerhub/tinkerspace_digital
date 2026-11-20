@@ -47,6 +47,3 @@ export function stopClock() {
   }
 }
 
-if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'test') {
-  startClock();
-}

@@ -97,7 +97,6 @@ pnpm exec supabase db push
 | `pnpm build` | Create a production build |
 | `pnpm build:mock` | Create a production build configured against local mock API URLs |
 | `pnpm test` | Run tests |
-| `pnpm deploy` | Build and publish to GitHub Pages (legacy; production uses Netlify) |
 | `pnpm supabase:start` / `:stop` | Start/stop the local Supabase stack (Postgres/Auth/Realtime/Studio) |
 | `pnpm supabase:push` | Apply migrations to the linked hosted Supabase project |
 

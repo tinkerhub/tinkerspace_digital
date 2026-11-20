@@ -1,5 +1,5 @@
 const REQUEST_TIMEOUT_MS = 10000;
-const MAX_CACHE_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours max
+const MAX_CACHE_AGE_MS = 10 * 60 * 1000; // 10 min: "active" check-ins go stale fast
 
 function getCacheKey(spaceId) {
   return spaceId ? `tinkerspace_cached_makers_${spaceId}` : 'tinkerspace_cached_makers';
@@ -9,27 +9,17 @@ function getCachedMakers(spaceId) {
   if (typeof window === 'undefined') return [];
   try {
     const key = getCacheKey(spaceId);
-    let raw = localStorage.getItem(key);
-    // If partitioned key is not set, fallback to default key
-    if (!raw && spaceId) {
-      raw = localStorage.getItem('tinkerspace_cached_makers');
-    }
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
 
-    // Support both new wrapper format { timestamp, makers } and legacy raw array
-    let makers = [];
-    let timestamp = 0;
+    // Only the { timestamp, makers } format is trusted; a legacy raw array has no age, so drop it.
+    if (!parsed || !Array.isArray(parsed.makers)) return [];
+    const makers = parsed.makers;
+    const timestamp = parsed.timestamp || 0;
 
-    if (Array.isArray(parsed)) {
-      makers = parsed;
-    } else if (parsed && Array.isArray(parsed.makers)) {
-      makers = parsed.makers;
-      timestamp = parsed.timestamp || 0;
-    }
-
-    if (timestamp > 0 && Date.now() - timestamp > MAX_CACHE_AGE_MS) {
-      console.warn('[fetchData] Cached makers expired (> 24h).');
+    if (!timestamp || Date.now() - timestamp > MAX_CACHE_AGE_MS) {
+      console.warn('[fetchData] Cached makers missing a timestamp or older than 10 min.');
       return [];
     }
 
@@ -85,12 +75,6 @@ export const fetchData = async (spaceId) => {
             cacheKey,
             JSON.stringify({ timestamp: Date.now(), makers: data })
           );
-          if (!spaceId || spaceId === 1) {
-            localStorage.setItem(
-              'tinkerspace_cached_makers',
-              JSON.stringify({ timestamp: Date.now(), makers: data })
-            );
-          }
         } catch (e) {
           // Ignore quota errors
         }

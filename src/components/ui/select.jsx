@@ -50,7 +50,7 @@ export function SelectContent({ children, className }) {
         if (!child || !child.props) return null;
         return (
           <option key={child.props.value} value={child.props.value}>
-            {child.props.children}
+            {[].concat(child.props.children).join('')}
           </option>
         );
       })}

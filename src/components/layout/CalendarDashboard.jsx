@@ -25,18 +25,23 @@ const CalendarDashboard = ({ spaceId }) => {
   const isFetchingRef = useRef(false);               // prevents duplicate requests
   const hasLoadedRef = useRef(false);                 // tracks if we ever got good data
   const intervalRef = useRef(null);
+  const spaceIdRef = useRef(spaceId);
+  spaceIdRef.current = spaceId;
 
   // ── Fetch logic ────────────────────────────────────────────────
   const refresh = useCallback(async () => {
     // Guard: don't stack concurrent requests
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
+    const requestedSpaceId = spaceId;
 
     try {
       const result = await fetchCalendarDisplay(spaceId);
 
       // Only update state if we got meaningful data, or if we've
       // never had a successful load (so empty states render).
+      // spaceId changed while this request was in flight: drop it, the effect refetches.
+      if (requestedSpaceId !== spaceIdRef.current) return;
       const hasData = result.generated_at !== null;
 
       if (hasData || !hasLoadedRef.current) {
@@ -59,6 +64,7 @@ const CalendarDashboard = ({ spaceId }) => {
   // ── Mount + spaceId changes: refetch immediately, then poll ─────
   useEffect(() => {
     hasLoadedRef.current = false;
+    isFetchingRef.current = false; // a request for the old space must not block this one
     refresh();
 
     intervalRef.current = setInterval(refresh, POLL_INTERVAL_MS);
@@ -68,7 +74,6 @@ const CalendarDashboard = ({ spaceId }) => {
     };
 
     window.addEventListener('kiosk:online', handleOnline);
-    window.addEventListener('online', handleOnline);
 
     return () => {
       if (intervalRef.current) {
@@ -76,7 +81,6 @@ const CalendarDashboard = ({ spaceId }) => {
         intervalRef.current = null;
       }
       window.removeEventListener('kiosk:online', handleOnline);
-      window.removeEventListener('online', handleOnline);
     };
   }, [refresh]);
 

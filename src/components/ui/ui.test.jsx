@@ -93,5 +93,31 @@ describe('UI Primitives: Dialog', () => {
 
     document.body.removeChild(container);
   });
-});
 
+  it('closes on backdrop click but not on clicks inside content (incl. keyboard-style 0,0 clicks)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onOpenChange = vi.fn();
+
+    await act(async () => {
+      render(
+        <Dialog open={true} onOpenChange={onOpenChange}>
+          <DialogContent>
+            <button id="inner">Save</button>
+          </DialogContent>
+        </Dialog>,
+        container
+      );
+    });
+
+    container.querySelector('#inner').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, clientX: 0, clientY: 0 })
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    container.querySelector('dialog').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    document.body.removeChild(container);
+  });
+});

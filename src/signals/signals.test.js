@@ -54,4 +54,3 @@ describe('Preact Signals & Timers Lifecycle', () => {
     stopWeatherPolling();
   });
 });
-

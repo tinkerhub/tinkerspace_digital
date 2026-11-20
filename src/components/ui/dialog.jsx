@@ -49,14 +49,9 @@ export function DialogContent({ className, children, ...props }) {
 
   if (!open) return null;
 
+  // A click on the ::backdrop targets the <dialog> itself; content sits in the inner div.
   const handleBackdropClick = (e) => {
-    if (!dialogRef.current) return;
-    const rect = dialogRef.current.getBoundingClientRect();
-    const isInDialog = (
-      rect.top <= e.clientY && e.clientY <= rect.bottom &&
-      rect.left <= e.clientX && e.clientX <= rect.right
-    );
-    if (!isInDialog) onOpenChange(false);
+    if (e.target === dialogRef.current) onOpenChange(false);
   };
 
   return (

@@ -12,6 +12,8 @@ import CalendarDashboard from './components/layout/CalendarDashboard';
 import TinkerHubMascot from './components/mascot/TinkerHubMascot';
 import UnclaimedScreen from './components/kiosk/UnclaimedScreen';
 import { initKioskWatchdog } from './utils/kiosk/kioskWatchdog';
+import { startClock, stopClock } from './signals/clockSignal';
+import { startWeatherPolling, stopWeatherPolling } from './signals/weatherSignal';
 
 const { VIEWS } = DISPLAY_CONFIG;
 
@@ -77,6 +79,16 @@ function App() {
         return initKioskWatchdog();
     }, []);
 
+    // Clock/weather timers run only while the kiosk view is mounted (not on /admin).
+    useEffect(() => {
+        startClock();
+        startWeatherPolling();
+        return () => {
+            stopClock();
+            stopWeatherPolling();
+        };
+    }, []);
+
     // ── Maker Ingestion Loop with Race-Condition Guard ──────────
     useEffect(() => {
         let isCurrent = true;
@@ -104,13 +116,11 @@ function App() {
         };
 
         window.addEventListener('kiosk:online', handleOnline);
-        window.addEventListener('online', handleOnline);
 
         return () => {
             isCurrent = false;
             clearInterval(interval);
             window.removeEventListener('kiosk:online', handleOnline);
-            window.removeEventListener('online', handleOnline);
         };
     }, [spaceId]);
 
@@ -199,8 +209,7 @@ function App() {
         };
     }, []);
 
-    // Only block if Supabase is connected and this device is awaiting setup
-    if (screenStatus === 'unclaimed') {
+    if (screenStatus === 'unclaimed' || screenStatus === 'unconfigured') {
         return <UnclaimedScreen code={screenCode} />;
     }
 

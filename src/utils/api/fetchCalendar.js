@@ -14,7 +14,12 @@ import { buildCalendarDisplay } from '../calendar/normalizeEvents';
 
 const REQUEST_TIMEOUT_MS = 10000;
 const MAX_CACHE_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours max
-const MAX_LIVE_EVENT_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours max for live event
+
+function isStillLive(event) {
+  if (!event || !event.ends_at) return false;
+  const end = new Date(event.ends_at).getTime();
+  return Number.isFinite(end) && Date.now() <= end;
+}
 
 function getCalendarCacheKey(spaceId) {
   return spaceId ? `tinkerspace_cached_calendar_${spaceId}` : 'tinkerspace_cached_calendar';
@@ -24,10 +29,7 @@ function getFallbackWithCache(spaceId) {
   if (typeof window !== 'undefined') {
     try {
       const key = getCalendarCacheKey(spaceId);
-      let cachedStr = localStorage.getItem(key);
-      if (!cachedStr && spaceId) {
-        cachedStr = localStorage.getItem('tinkerspace_cached_calendar');
-      }
+      const cachedStr = localStorage.getItem(key);
       if (cachedStr) {
         const cached = JSON.parse(cachedStr);
         if (cached && typeof cached === 'object') {
@@ -36,8 +38,11 @@ function getFallbackWithCache(spaceId) {
             console.warn('[fetchCalendar] Network offline or error. Serving cached calendar.');
             return {
               ...cached,
-              // Suppress live event if cache is older than 24h
-              live_event: cacheAge < MAX_LIVE_EVENT_AGE_MS ? cached.live_event : null,
+              // live_event is a snapshot: keep it only while its end time is still ahead.
+              live_event: isStillLive(cached.live_event) ? cached.live_event : null,
+              upcoming_events: (cached.upcoming_events || []).filter(
+                (e) => !e.starts_at || new Date(e.starts_at).getTime() > Date.now()
+              ),
             };
           } else {
             console.warn('[fetchCalendar] Cached calendar expired (> 72h).');
@@ -159,9 +164,6 @@ export const fetchCalendarDisplay = async (spaceId) => {
       try {
         const key = getCalendarCacheKey(spaceId);
         localStorage.setItem(key, JSON.stringify(display));
-        if (!spaceId || spaceId === 1) {
-          localStorage.setItem('tinkerspace_cached_calendar', JSON.stringify(display));
-        }
       } catch (e) {}
     }
     return display;

@@ -61,7 +61,7 @@ describe('fetchData API service', () => {
 
   it('falls back to valid cached makers when network throws error', async () => {
     const cachedData = {
-      timestamp: Date.now() - 1000 * 60 * 10, // 10 minutes ago (valid < 24h)
+      timestamp: Date.now() - 1000 * 60 * 5, // 5 minutes ago (within 10 min cap)
       makers: [{ membershipId: 'm-cached', name: 'Cached Maker' }],
     };
     mockStorage['tinkerspace_cached_makers'] = JSON.stringify(cachedData);
@@ -72,19 +72,19 @@ describe('fetchData API service', () => {
     expect(result).toEqual(cachedData.makers);
   });
 
-  it('falls back to legacy raw array cache structure', async () => {
+  it('ignores legacy raw array cache (no timestamp, cannot be aged)', async () => {
     const legacyArray = [{ membershipId: 'm-legacy', name: 'Legacy Maker' }];
     mockStorage['tinkerspace_cached_makers'] = JSON.stringify(legacyArray);
 
     global.fetch.mockRejectedValueOnce(new Error('Network offline'));
 
     const result = await fetchData();
-    expect(result).toEqual(legacyArray);
+    expect(result).toEqual([]);
   });
 
-  it('rejects expired cache (> 24 hours) and returns empty array on failure', async () => {
+  it('rejects expired cache (> 10 minutes) and returns empty array on failure', async () => {
     const expiredData = {
-      timestamp: Date.now() - 1000 * 60 * 60 * 25, // 25 hours ago
+      timestamp: Date.now() - 1000 * 60 * 11, // 11 minutes ago
       makers: [{ membershipId: 'm-expired', name: 'Expired Maker' }],
     };
     mockStorage['tinkerspace_cached_makers'] = JSON.stringify(expiredData);
@@ -105,6 +105,16 @@ describe('fetchData API service', () => {
     const result = await fetchData();
     expect(Array.isArray(result)).toBe(true);
     expect(result).toEqual([]);
+  });
+
+  it('does not serve another space\'s cache when this space has none', async () => {
+    mockStorage['tinkerspace_cached_makers_1'] = JSON.stringify({
+      timestamp: Date.now(),
+      makers: [{ membershipId: 'm-1', name: 'Space One Maker' }],
+    });
+    global.fetch.mockRejectedValueOnce(new Error('Network offline'));
+
+    expect(await fetchData(2)).toEqual([]);
   });
 
   it('handles corrupt JSON in localStorage without throwing', async () => {

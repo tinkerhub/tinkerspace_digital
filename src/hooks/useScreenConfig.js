@@ -1,11 +1,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { resolveSetting } from '../utils/resolveSetting';
 
 const SCREEN_ID_KEY = 'tinkerspace_screen_id';
-
-function isLikelyKiosk() {
-  return window.innerWidth >= 1024 && !/Mobi/i.test(navigator.userAgent);
-}
 
 function getOrCreateScreenId() {
   let id = localStorage.getItem(SCREEN_ID_KEY);
@@ -22,47 +19,78 @@ function getOrCreateScreenId() {
  * Supabase Realtime. This replaces the old env-driven spaceConfig.js seam —
  * an admin dashboard now controls this instead of a build-time env var.
  */
+const DEFAULT_STATE = {
+  status: 'pending',
+  code: null,
+  spaceId: null,
+  calendarDurationMs: 10_000,
+  makersDurationMs: 20_000,
+  calendarEnabled: true,
+  makersEnabled: true,
+};
+
 export default function useScreenConfig() {
-  const [state, setState] = useState({
-    status: 'pending',
-    code: null,
-    spaceId: null,
-    calendarDurationMs: 10_000,
-    makerDurationMs: 20_000,
-  });
+  const [state, setState] = useState(DEFAULT_STATE);
 
   useEffect(() => {
     if (!supabase) {
       setState((prev) => ({ ...prev, status: 'unconfigured' }));
       return;
     }
-    if (!isLikelyKiosk()) {
-      return; // stays 'pending' — renders normally, never registers
-    }
 
     const screenId = getOrCreateScreenId();
     let cancelled = false;
+    // Screen row and global settings row can each arrive/update independently
+    // (separate realtime subscriptions below) — keep both halves and re-merge
+    // on every change, rather than resolving once at load time.
+    let screenRow = null;
+    let settingsRow = null;
+    // Set once a realtime screen update arrives; the initial snapshot read in
+    // registerAndLoad predates it and must not overwrite it.
+    let realtimeScreenSeen = false;
 
-    const applyScreenRow = (row) => {
-      if (cancelled || !row) return;
+    const resolveAndApply = () => {
+      if (cancelled || (!screenRow && !settingsRow)) return;
       setState((prev) => ({
         ...prev,
-        status: row.status === 'claimed' ? 'claimed' : 'unclaimed',
-        code: screenId.slice(-5).toUpperCase(),
-        spaceId: row.space_id,
+        status: screenRow ? (screenRow.status === 'claimed' ? 'claimed' : 'unclaimed') : prev.status,
+        code: screenRow ? screenId.slice(-5).toUpperCase() : prev.code,
+        spaceId: screenRow ? screenRow.space_id : prev.spaceId,
+        calendarDurationMs: resolveSetting(
+          screenRow?.calendar_duration_ms,
+          settingsRow?.calendar_duration_ms ?? prev.calendarDurationMs
+        ),
+        // settings.maker_duration_ms is the pre-existing (singular) column name;
+        // the new per-screen override column is plural (makers_duration_ms).
+        makersDurationMs: resolveSetting(
+          screenRow?.makers_duration_ms,
+          settingsRow?.maker_duration_ms ?? prev.makersDurationMs
+        ),
+        calendarEnabled: resolveSetting(screenRow?.calendar_enabled, true),
+        makersEnabled: resolveSetting(screenRow?.makers_enabled, true),
       }));
+    };
+
+    const applyScreenRow = (row) => {
+      if (!row) return;
+      screenRow = row;
+      resolveAndApply();
     };
 
     const applySettingsRow = (row) => {
-      if (cancelled || !row) return;
-      setState((prev) => ({
-        ...prev,
-        calendarDurationMs: row.calendar_duration_ms,
-        makerDurationMs: row.maker_duration_ms,
-      }));
+      if (!row) return;
+      settingsRow = row;
+      resolveAndApply();
     };
 
     async function registerAndLoad() {
+      const deviceInfo = {
+        user_agent: navigator.userAgent,
+        screen_width: window.screen.width,
+        screen_height: window.screen.height,
+        device_pixel_ratio: window.devicePixelRatio,
+      };
+
       const { data: existing } = await supabase
         .from('screens')
         .select('*')
@@ -70,12 +98,15 @@ export default function useScreenConfig() {
         .maybeSingle();
 
       if (existing) {
-        await supabase.from('screens').update({ last_seen: new Date().toISOString() }).eq('id', screenId);
-        applyScreenRow(existing);
+        await supabase
+          .from('screens')
+          .update({ last_seen: new Date().toISOString(), ...deviceInfo })
+          .eq('id', screenId);
+        if (!realtimeScreenSeen) applyScreenRow(existing);
       } else {
         const { data: created } = await supabase
           .from('screens')
-          .insert({ id: screenId, status: 'unclaimed' })
+          .insert({ id: screenId, status: 'unclaimed', ...deviceInfo })
           .select()
           .single();
         applyScreenRow(created);
@@ -92,7 +123,10 @@ export default function useScreenConfig() {
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'screens', filter: `id=eq.${screenId}` },
-        (payload) => applyScreenRow(payload.new)
+        (payload) => {
+          realtimeScreenSeen = true;
+          applyScreenRow(payload.new);
+        }
       )
       .on(
         'postgres_changes',

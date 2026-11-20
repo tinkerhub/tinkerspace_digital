@@ -17,18 +17,23 @@ import { CALENDAR_VIEW_MODE } from '../../config/calendarConfig';
  *   className?: string
  * }} props
  */
-const Calendar = ({ events = [], currentDate, className = '' }) => {
+const Calendar = ({ events = [], currentDate, className = '', calendarDurationMs, onPagesChange }) => {
   const displayDate = currentDate || new Date();
 
   return (
     <div
-      className={`bg-white/40 dark:bg-white/5 backdrop-blur-2xl rounded-2xl border border-white/60 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.3)] overflow-hidden p-4 transition-all duration-500 ${className}`}
+      className={`bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm rounded-2xl border border-white/60 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.3)] overflow-hidden p-4 transition-all duration-500 ${className}`}
     >
       <CalendarHeader currentDate={displayDate} className="mb-3" />
 
       {events.length > 0 ? (
         CALENDAR_VIEW_MODE === 'kanban' ? (
-          <CalendarKanban currentDate={displayDate} events={events} />
+          <CalendarKanban
+            currentDate={displayDate}
+            events={events}
+            calendarDurationMs={calendarDurationMs}
+            onPagesChange={onPagesChange}
+          />
         ) : (
           <CalendarGrid currentDate={displayDate} events={events} />
         )

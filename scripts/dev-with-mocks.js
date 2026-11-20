@@ -44,7 +44,7 @@ startProcess('mock-server', 'node', ['mock-server/server.js'], {
   MOCK_SERVER_PORT: mockPort,
 });
 
-startProcess('frontend', 'node', ['scripts/react-scripts-with-mocks.js', 'start'], {
+startProcess('frontend', 'node', ['scripts/vite-with-mocks.js', 'start'], {
   MOCK_SERVER_PORT: mockPort,
 });
 

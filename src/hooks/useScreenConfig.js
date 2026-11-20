@@ -45,6 +45,9 @@ export default function useScreenConfig() {
     // on every change, rather than resolving once at load time.
     let screenRow = null;
     let settingsRow = null;
+    // Set once a realtime screen update arrives; the initial snapshot read in
+    // registerAndLoad predates it and must not overwrite it.
+    let realtimeScreenSeen = false;
 
     const resolveAndApply = () => {
       if (cancelled || (!screenRow && !settingsRow)) return;
@@ -99,7 +102,7 @@ export default function useScreenConfig() {
           .from('screens')
           .update({ last_seen: new Date().toISOString(), ...deviceInfo })
           .eq('id', screenId);
-        applyScreenRow(existing);
+        if (!realtimeScreenSeen) applyScreenRow(existing);
       } else {
         const { data: created } = await supabase
           .from('screens')
@@ -120,7 +123,10 @@ export default function useScreenConfig() {
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'screens', filter: `id=eq.${screenId}` },
-        (payload) => applyScreenRow(payload.new)
+        (payload) => {
+          realtimeScreenSeen = true;
+          applyScreenRow(payload.new);
+        }
       )
       .on(
         'postgres_changes',

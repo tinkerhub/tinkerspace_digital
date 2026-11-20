@@ -56,7 +56,10 @@ describe('kioskWatchdog 24/7 guardian', () => {
     global.fetch.mockResolvedValueOnce({ ok: true, status: 200 });
     const safe = await canSafelyReload();
     expect(safe).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith('/manifest.json', { method: 'HEAD', cache: 'no-store' });
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/manifest.json',
+      expect.objectContaining({ method: 'HEAD', cache: 'no-store', signal: expect.any(AbortSignal) })
+    );
   });
 
   it('canSafelyReload returns true if probe returns 405 Method Not Allowed (server is online)', async () => {
@@ -87,5 +90,80 @@ describe('kioskWatchdog 24/7 guardian', () => {
 
     window.removeEventListener('kiosk:online', kioskOnlineEventSpy);
   });
-});
 
+  describe('scheduled 04:00 reload', () => {
+    let reload;
+
+    beforeEach(() => {
+      reload = vi.fn();
+      vi.stubGlobal('location', { reload });
+      vi.stubGlobal('navigator', { onLine: true });
+      vi.setSystemTime(new Date('2026-06-10T03:59:30'));
+    });
+
+    it('reloads at 04:00 when the probe succeeds', async () => {
+      global.fetch.mockResolvedValue({ ok: true, status: 200 });
+      initKioskWatchdog();
+
+      await vi.advanceTimersByTimeAsync(31 * 1000);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload or retry if torn down while the probe is in flight', async () => {
+      let resolveProbe;
+      global.fetch.mockReturnValue(new Promise((resolve) => { resolveProbe = resolve; }));
+      initKioskWatchdog();
+
+      await vi.advanceTimersByTimeAsync(31 * 1000); // probe starts, still pending
+      teardownKioskWatchdog();
+      resolveProbe({ ok: true, status: 200 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(reload).not.toHaveBeenCalled();
+      // a stale init must not leave a retry timer behind either
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not reload from an old init after a newer init replaced it', async () => {
+      let resolveProbe;
+      global.fetch.mockReturnValueOnce(new Promise((resolve) => { resolveProbe = resolve; }));
+      initKioskWatchdog();
+      await vi.advanceTimersByTimeAsync(31 * 1000);
+
+      teardownKioskWatchdog();
+      initKioskWatchdog(); // isInitialized is true again, but with a new token
+      resolveProbe({ ok: true, status: 200 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('retries every 15 min inside the 04:00-06:00 window, then waits for the next night', async () => {
+      global.fetch.mockRejectedValue(new Error('offline'));
+      initKioskWatchdog();
+
+      await vi.advanceTimersByTimeAsync(31 * 1000); // 04:00 probe
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000); // up to ~07:00
+      // probes at 04:00, 04:15, ... 05:45
+      expect(global.fetch).toHaveBeenCalledTimes(8);
+      expect(reload).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(21 * 60 * 60 * 1000); // past next 04:00
+      expect(global.fetch).toHaveBeenCalledTimes(9);
+    });
+  });
+
+  it('canSafelyReload aborts a stalled probe after its deadline', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    global.fetch.mockImplementation(
+      (url, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+        })
+    );
+
+    const pending = canSafelyReload();
+    await vi.advanceTimersByTimeAsync(10 * 1000);
+    expect(await pending).toBe(false);
+  });
+});

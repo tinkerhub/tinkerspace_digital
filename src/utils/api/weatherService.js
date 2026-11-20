@@ -12,8 +12,6 @@ export async function getCurrentWeather() {
       `https://api.open-meteo.com/v1/forecast?latitude=${DEFAULT_LAT}&longitude=${DEFAULT_LONG}&current=temperature_2m,precipitation,weather_code&timezone=auto`,
       { signal: controller.signal }
     );
-    
-    clearTimeout(timeoutId);
 
     if (!response.ok) {
       throw new Error(`Weather data fetch failed: ${response.status}`);
@@ -52,8 +50,10 @@ export async function getCurrentWeather() {
       precipitation: data.current.precipitation ?? 0,
     };
   } catch (error) {
-    clearTimeout(timeoutId);
     console.error('Error fetching weather:', error.message);
     return null;
+  } finally {
+    // Keep the deadline active through response.json() so a stalled body also aborts.
+    clearTimeout(timeoutId);
   }
 }

@@ -15,21 +15,23 @@ describe('Preact Signals & Timers Lifecycle', () => {
     vi.restoreAllMocks();
   });
 
-  it('clockSignal updates timeStringSignal on timer tick and can be stopped', () => {
+  it('clockSignal ticks across minute boundaries and stops when stopped', () => {
+    vi.setSystemTime(new Date('2026-06-10T10:00:30'));
     startClock();
-    const initialTime = timeStringSignal.value;
-    expect(initialTime).toBeDefined();
 
-    // Advance 2 seconds
-    vi.advanceTimersByTime(2000);
-    expect(timeStringSignal.value).toBeDefined();
+    // Not yet a new minute: still the initial render value after one tick.
+    vi.advanceTimersByTime(1000);
+    expect(timeStringSignal.value).toBe('10:00 AM');
 
-    // Stop clock and advance timers
+    // Cross 10:01.
+    vi.advanceTimersByTime(30 * 1000);
+    expect(timeStringSignal.value).toBe('10:01 AM');
+
     stopClock();
-    const stoppedTime = timeStringSignal.value;
-    vi.advanceTimersByTime(5000);
-    // Value remains unchanged after stopping
-    expect(timeStringSignal.value).toBe(stoppedTime);
+
+    // Cross 10:02 and 10:03 while stopped: value must not change.
+    vi.advanceTimersByTime(2 * 60 * 1000 + 5000);
+    expect(timeStringSignal.value).toBe('10:01 AM');
   });
 
   it('dateCharsSignal provides array of characters representing the current date', () => {

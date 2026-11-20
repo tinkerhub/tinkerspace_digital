@@ -55,8 +55,6 @@ export const fetchData = async (spaceId) => {
       signal: controller.signal,
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
@@ -85,12 +83,14 @@ export const fetchData = async (spaceId) => {
     console.warn('[fetchData] API returned non-array payload:', data);
     return getCachedMakers(spaceId);
   } catch (error) {
-    clearTimeout(timeoutId);
     if (error.name === 'AbortError') {
       console.error(`[fetchData] Request timed out after ${REQUEST_TIMEOUT_MS}ms`);
     } else {
       console.error('[fetchData] Error fetching data:', error.message);
     }
     return getCachedMakers(spaceId);
+  } finally {
+    // Keep the deadline active through response.json() so a stalled body also aborts.
+    clearTimeout(timeoutId);
   }
 };

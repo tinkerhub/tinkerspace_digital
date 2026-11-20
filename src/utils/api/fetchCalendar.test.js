@@ -1,11 +1,40 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fetchCalendarDisplay } from './fetchCalendar';
 
+const HOUR = 60 * 60 * 1000;
+const NOON = new Date('2026-06-10T12:00:00');
+
+const event = (id, startOffsetMs, durationMs, extra = {}) => ({
+  id,
+  name: `Event ${id}`,
+  startDate: new Date(NOON.getTime() + startOffsetMs).toISOString(),
+  endDate: new Date(NOON.getTime() + startOffsetMs + durationMs).toISOString(),
+  type: 'workshop',
+  spaceId: 1,
+  status: 'published',
+  ...extra,
+});
+
+const okResponse = (data) => ({
+  ok: true,
+  headers: { get: () => 'application/json' },
+  json: async () => ({ status: 'success', data }),
+});
+
 describe('fetchCalendar API service', () => {
   const originalEnv = process.env;
   let mockStorage = {};
 
+  const seedCache = (spaceId, events, cachedAt = new Date()) => {
+    mockStorage[`tinkerspace_cached_calendar_${spaceId}`] = JSON.stringify({
+      cached_at: cachedAt.toISOString(),
+      events,
+    });
+  };
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOON);
     mockStorage = {};
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key) => mockStorage[key] ?? null),
@@ -18,22 +47,28 @@ describe('fetchCalendar API service', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     process.env = originalEnv;
   });
 
-  it('serves cached calendar when server returns HTTP 500 error', async () => {
-    const cachedCalendar = {
-      live_event: { id: 'evt-live', title: 'Live Workshop', ends_at: new Date(Date.now() + 3600000).toISOString() },
-      upcoming_events: [],
-      calendar: [],
-      generated_at: new Date(Date.now() - 1000 * 60 * 30).toISOString(), // 30 mins ago
-      api_version: null,
-    };
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify(cachedCalendar);
+  it('caches only the requested space\'s raw events on a successful fetch', async () => {
+    global.fetch.mockResolvedValue(
+      okResponse([event('mine', HOUR, HOUR), event('other', HOUR, HOUR, { spaceId: 2 })])
+    );
 
-    global.fetch.mockResolvedValueOnce({
+    const result = await fetchCalendarDisplay('1');
+    expect(result.upcoming_events.map((e) => e.id)).toEqual(['mine']);
+
+    const cached = JSON.parse(mockStorage['tinkerspace_cached_calendar_1']);
+    expect(cached.events.map((e) => e.id)).toEqual(['mine']);
+    expect(cached.cached_at).toBeDefined();
+  });
+
+  it('serves the cached calendar when the server returns HTTP 500', async () => {
+    seedCache(1, [event('live', -10 * 60 * 1000, HOUR)]);
+    global.fetch.mockResolvedValue({
       ok: false,
       status: 500,
       statusText: 'Internal Server Error',
@@ -41,101 +76,67 @@ describe('fetchCalendar API service', () => {
     });
 
     const result = await fetchCalendarDisplay('1');
-    expect(result.generated_at).toBe(cachedCalendar.generated_at);
-    expect(result.live_event?.title).toBe('Live Workshop');
+    expect(result.live_event?.id).toBe('live');
   });
 
-  it('serves cached calendar when reverse proxy returns HTML error page (e.g. 502/504)', async () => {
-    const cachedCalendar = {
-      live_event: { id: 'evt-live', title: 'Cached HTML Fallback', ends_at: new Date(Date.now() + 3600000).toISOString() },
-      upcoming_events: [],
-      calendar: [],
-      generated_at: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-      api_version: null,
-    };
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify(cachedCalendar);
-
-    global.fetch.mockResolvedValueOnce({
+  it('serves the cached calendar when a proxy returns an HTML error page (502/504)', async () => {
+    seedCache(1, [event('live', -10 * 60 * 1000, HOUR)]);
+    global.fetch.mockResolvedValue({
       ok: true,
       headers: { get: () => 'text/html' },
       text: async () => '<html>502 Bad Gateway</html>',
     });
 
     const result = await fetchCalendarDisplay('1');
-    expect(result.live_event?.title).toBe('Cached HTML Fallback');
+    expect(result.live_event?.id).toBe('live');
   });
 
-  it('drops a cached live_event whose end time has passed', async () => {
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify({
-      live_event: { id: 'evt-ended', title: 'Ended', ends_at: new Date(Date.now() - 60000).toISOString() },
-      upcoming_events: [
-        { id: 'past', title: 'Past', starts_at: new Date(Date.now() - 60000).toISOString() },
-        { id: 'next', title: 'Next', starts_at: new Date(Date.now() + 60000).toISOString() },
-      ],
-      calendar: [],
-      generated_at: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
-      api_version: null,
-    });
-    global.fetch.mockRejectedValueOnce(new Error('Network offline'));
+  it('reclassifies cached events against the current time: started becomes live, ended is dropped from live', async () => {
+    // Cached at 12:00: "soon" starts in 10 min, "ending" is live until 12:30.
+    seedCache(1, [event('soon', 10 * 60 * 1000, HOUR), event('ending', -HOUR, 1.5 * HOUR)]);
+    global.fetch.mockRejectedValue(new Error('Network offline'));
 
+    // Offline at 12:40: "ending" (11:00-12:30) is over, "soon" (12:10-13:10) is now live.
+    vi.setSystemTime(new Date(NOON.getTime() + 40 * 60 * 1000));
     const result = await fetchCalendarDisplay('1');
-    expect(result.live_event).toBeNull();
-    expect(result.upcoming_events.map((e) => e.id)).toEqual(['next']);
+
+    expect(result.live_event?.id).toBe('soon');
+    expect(result.calendar.find((e) => e.id === 'ending')?.status).toBe('completed');
+    expect(result.upcoming_events).toEqual([]);
   });
 
   it('does not serve another space\'s cached calendar', async () => {
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify({
-      live_event: null, upcoming_events: [], calendar: [{ id: 'x' }],
-      generated_at: new Date().toISOString(), api_version: null,
-    });
-    global.fetch.mockRejectedValueOnce(new Error('Network offline'));
+    seedCache(1, [event('x', HOUR, HOUR)]);
+    global.fetch.mockRejectedValue(new Error('Network offline'));
 
     const result = await fetchCalendarDisplay('2');
     expect(result.calendar).toEqual([]);
+    expect(result.generated_at).toBeNull();
   });
 
-  it('suppresses live_event if cached calendar is between 24h and 72h old', async () => {
-    const staleDate = new Date(Date.now() - 1000 * 60 * 60 * 36).toISOString(); // 36 hours old
-    const cachedCalendar = {
-      live_event: { id: 'evt-stale', title: 'Stale Live Event' },
-      upcoming_events: [{ id: 'evt-up', title: 'Future Event' }],
-      calendar: [],
-      generated_at: staleDate,
-      api_version: null,
-    };
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify(cachedCalendar);
-
-    global.fetch.mockRejectedValueOnce(new Error('Network offline'));
-
-    const result = await fetchCalendarDisplay('1');
-    // Live event is cleared because 36h > 24h
-    expect(result.live_event).toBeNull();
-    // But upcoming events and calendar are retained because 36h < 72h
-    expect(result.upcoming_events.length).toBe(1);
-  });
-
-  it('completely expires cache when older than 72 hours and returns fallback payload', async () => {
-    const veryStaleDate = new Date(Date.now() - 1000 * 60 * 60 * 75).toISOString(); // 75 hours old
-    const cachedCalendar = {
-      live_event: { id: 'evt-old', title: 'Old Event' },
-      upcoming_events: [],
-      calendar: [],
-      generated_at: veryStaleDate,
-      api_version: null,
-    };
-    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify(cachedCalendar);
-
-    global.fetch.mockRejectedValueOnce(new Error('Network offline'));
+  it('expires the cache after 72 hours and returns the fallback payload', async () => {
+    seedCache(1, [event('old', HOUR, HOUR)], new Date(NOON.getTime() - 75 * HOUR));
+    global.fetch.mockRejectedValue(new Error('Network offline'));
 
     const result = await fetchCalendarDisplay('1');
     expect(result.generated_at).toBeNull();
     expect(result.calendar).toEqual([]);
   });
 
-  it('returns fallback immediately when spaceId is null or undefined without network call', async () => {
+  it('ignores a cache entry in the old display-snapshot format', async () => {
+    mockStorage['tinkerspace_cached_calendar_1'] = JSON.stringify({
+      live_event: null, upcoming_events: [], calendar: [{ id: 'x' }],
+      generated_at: NOON.toISOString(), api_version: null,
+    });
+    global.fetch.mockRejectedValue(new Error('Network offline'));
+
+    const result = await fetchCalendarDisplay('1');
+    expect(result.generated_at).toBeNull();
+  });
+
+  it('returns fallback immediately when spaceId is null or undefined without a network call', async () => {
     const result = await fetchCalendarDisplay(null);
     expect(result.generated_at).toBeNull();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 });
-

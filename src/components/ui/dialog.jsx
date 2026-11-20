@@ -1,12 +1,13 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef } from 'react';
 import { X } from './icons';
 import { cn } from '../../lib/utils';
 
-const DialogContext = createContext({ open: false, onOpenChange: () => {} });
+const DialogContext = createContext({ open: false, onOpenChange: () => {}, titleId: undefined });
 
 export function Dialog({ open, onOpenChange, children }) {
+  const titleId = useId();
   return (
-    <DialogContext.Provider value={{ open, onOpenChange }}>
+    <DialogContext.Provider value={{ open, onOpenChange, titleId }}>
       {children}
     </DialogContext.Provider>
   );
@@ -22,7 +23,7 @@ export function DialogTrigger({ asChild, children }) {
 }
 
 export function DialogContent({ className, children, ...props }) {
-  const { open, onOpenChange } = useContext(DialogContext);
+  const { open, onOpenChange, titleId } = useContext(DialogContext);
   const dialogRef = useRef(null);
 
   useEffect(() => {
@@ -57,7 +58,13 @@ export function DialogContent({ className, children, ...props }) {
   return (
     <dialog
       ref={dialogRef}
-      onCancel={() => onOpenChange(false)}
+      // Escape fires 'cancel' and would close the <dialog> natively, bypassing `open`.
+      // Prevent that and let the parent decide; the effect closes it if open becomes false.
+      onCancel={(e) => {
+        e.preventDefault();
+        onOpenChange(false);
+      }}
+      aria-labelledby={props['aria-label'] ? undefined : titleId}
       onClick={handleBackdropClick}
       className={cn(
         'm-auto p-0 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-xl max-w-sm w-full text-gray-900 dark:text-gray-100 backdrop:bg-black/40 backdrop:backdrop-blur-sm',
@@ -84,6 +91,7 @@ export function DialogHeader({ className, ...props }) {
   return <div className={cn('mb-4', className)} {...props} />;
 }
 
-export function DialogTitle({ className, ...props }) {
-  return <h3 className={cn('text-sm font-semibold text-gray-900 dark:text-gray-100', className)} {...props} />;
+export function DialogTitle({ className, id, ...props }) {
+  const { titleId } = useContext(DialogContext);
+  return <h3 id={id ?? titleId} className={cn('text-sm font-semibold text-gray-900 dark:text-gray-100', className)} {...props} />;
 }

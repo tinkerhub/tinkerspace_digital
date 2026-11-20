@@ -7,7 +7,13 @@
  * and monitors online/offline connectivity with offline reload protection.
  */
 
+const PROBE_TIMEOUT_MS = 10000;
+const MAINTENANCE_HOUR = 4; // reload window opens at 04:00 ...
+const MAINTENANCE_WINDOW_MS = 2 * 60 * 60 * 1000; // ... and closes at 06:00
+const RETRY_MS = 15 * 60 * 1000;
+
 let isInitialized = false;
+let activeToken = null; // identifies the current init; torn-down inits must not act
 let reloadTimer = null;
 let onlineHandler = null;
 let offlineHandler = null;
@@ -19,8 +25,15 @@ export async function canSafelyReload() {
   try {
     const publicUrl = (typeof process !== 'undefined' && process.env?.PUBLIC_URL) || '';
     const probePath = `${publicUrl}/manifest.json` || '/manifest.json';
-    const probe = await fetch(probePath, { method: 'HEAD', cache: 'no-store' });
-    return probe.ok || probe.status === 304 || probe.status === 405;
+    // A stalled probe must not hang the retry chain: abort after a short deadline.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+    try {
+      const probe = await fetch(probePath, { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+      return probe.ok || probe.status === 304 || probe.status === 405;
+    } finally {
+      clearTimeout(deadline);
+    }
   } catch {
     return false;
   }
@@ -37,6 +50,7 @@ export function teardownKioskWatchdog() {
   }
   onlineHandler = null;
   offlineHandler = null;
+  activeToken = null;
   isInitialized = false;
 }
 
@@ -44,6 +58,8 @@ export function initKioskWatchdog(onOnlineCallback) {
   if (typeof window === 'undefined') return () => {};
   if (isInitialized) return teardownKioskWatchdog;
   isInitialized = true;
+  const token = {};
+  activeToken = token;
 
   // 1. Off-hours scheduled daily soft reload (04:00 AM)
   const scheduleDailyMaintenance = () => {
@@ -52,7 +68,7 @@ export function initKioskWatchdog(onOnlineCallback) {
       now.getFullYear(),
       now.getMonth(),
       now.getDate(),
-      4, // 04:00 AM
+      MAINTENANCE_HOUR,
       0,
       0,
       0
@@ -62,14 +78,22 @@ export function initKioskWatchdog(onOnlineCallback) {
       target.setDate(target.getDate() + 1);
     }
 
+    const windowEnd = target.getTime() + MAINTENANCE_WINDOW_MS;
     const delayMs = target.getTime() - now.getTime();
     console.log(`[KioskWatchdog] Scheduled daily maintenance reload in ${Math.round(delayMs / 60000)} minutes.`);
 
     const executeReloadWhenSafe = async () => {
       const isSafe = await canSafelyReload();
+      // Torn down (or re-initialised) while the probe was in flight: do nothing.
+      if (activeToken !== token) return;
       if (!isSafe) {
-        console.warn('[KioskWatchdog] Scheduled 04:00 AM reload deferred: display appears offline.');
-        reloadTimer = setTimeout(executeReloadWhenSafe, 15 * 60 * 1000); // Check again in 15 mins
+        if (Date.now() + RETRY_MS < windowEnd) {
+          console.warn('[KioskWatchdog] Scheduled reload deferred: display appears offline.');
+          reloadTimer = setTimeout(executeReloadWhenSafe, RETRY_MS);
+        } else {
+          console.warn('[KioskWatchdog] Maintenance window closed while offline; trying again tomorrow.');
+          scheduleDailyMaintenance();
+        }
         return;
       }
 

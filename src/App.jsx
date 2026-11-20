@@ -68,10 +68,17 @@ function App() {
     // ── Screen Wake Lock (re-requested when the tab becomes visible again) ───
     useEffect(() => {
         let wakeLockSentinel = null;
+        let disposed = false;
         const requestWakeLock = async () => {
             if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && document.visibilityState === 'visible') {
                 try {
-                    wakeLockSentinel = await navigator.wakeLock.request('screen');
+                    const sentinel = await navigator.wakeLock.request('screen');
+                    // The effect was cleaned up while the request was pending: don't keep the lock.
+                    if (disposed) {
+                        sentinel.release().catch(() => {});
+                        return;
+                    }
+                    wakeLockSentinel = sentinel;
                 } catch (err) {
                     // Unsupported platform or request refused
                 }
@@ -86,6 +93,7 @@ function App() {
 
         document.addEventListener('visibilitychange', handleVisibilityChange);
         return () => {
+            disposed = true;
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             if (wakeLockSentinel) wakeLockSentinel.release().catch(() => {});
         };

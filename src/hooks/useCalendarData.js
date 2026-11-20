@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { fetchCalendarDisplay } from '../utils/api/fetchCalendar';
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const NONE = Symbol('no request in flight');
 
 /**
  * useCalendarData — fetches + polls calendar data for a space.
@@ -13,16 +14,18 @@ const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 export default function useCalendarData(spaceId) {
   const [data, setData] = useState(null); // null = never loaded
   const [isInitialLoad, setIsInitialLoad] = useState(true);
-  const isFetchingRef = useRef(false); // prevents duplicate requests
+  // The spaceId of the request currently in flight (NONE if idle). Deduplication is
+  // per space: a refresh for the current space is only skipped if a request for
+  // that same space is already running.
+  const inFlightSpaceRef = useRef(NONE);
   const hasLoadedRef = useRef(false); // tracks if we ever got good data
   const intervalRef = useRef(null);
   const spaceIdRef = useRef(spaceId);
   spaceIdRef.current = spaceId;
 
   const refresh = useCallback(async () => {
-    if (isFetchingRef.current) return;
-    isFetchingRef.current = true;
-    const requestedSpaceId = spaceId;
+    if (inFlightSpaceRef.current === spaceId) return;
+    inFlightSpaceRef.current = spaceId;
 
     try {
       const result = await fetchCalendarDisplay(spaceId);
@@ -30,7 +33,7 @@ export default function useCalendarData(spaceId) {
       // Only update state if we got meaningful data, or if we've
       // never had a successful load (so empty states render).
       // spaceId changed while this request was in flight: drop it, the effect refetches.
-      if (requestedSpaceId !== spaceIdRef.current) return;
+      if (spaceId !== spaceIdRef.current) return;
       const hasData = result.generated_at !== null;
 
       if (hasData || !hasLoadedRef.current) {
@@ -45,14 +48,15 @@ export default function useCalendarData(spaceId) {
       // fetchCalendarDisplay never throws, but just in case:
       // swallow and keep the previous state.
     } finally {
-      isFetchingRef.current = false;
-      setIsInitialLoad(false);
+      // Only the request that owns the slot releases it; a stale request for a
+      // previous space must not clear the current space's in-flight marker.
+      if (inFlightSpaceRef.current === spaceId) inFlightSpaceRef.current = NONE;
+      if (spaceId === spaceIdRef.current) setIsInitialLoad(false);
     }
   }, [spaceId]);
 
   useEffect(() => {
     hasLoadedRef.current = false;
-    isFetchingRef.current = false; // a request for the old space must not block this one
     refresh();
     intervalRef.current = setInterval(refresh, POLL_INTERVAL_MS);
     // The watchdog re-dispatches the browser's 'online' event as 'kiosk:online'.

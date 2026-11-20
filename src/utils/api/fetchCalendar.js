@@ -20,38 +20,26 @@ import { buildCalendarDisplay } from '../calendar/normalizeEvents';
 const REQUEST_TIMEOUT_MS = 10000;
 const MAX_CACHE_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours max
 
-function isStillLive(event) {
-  if (!event || !event.ends_at) return false;
-  const end = new Date(event.ends_at).getTime();
-  return Number.isFinite(end) && Date.now() <= end;
-}
-
 function getCalendarCacheKey(spaceId) {
   return spaceId ? `tinkerspace_cached_calendar_${spaceId}` : 'tinkerspace_cached_calendar';
 }
 
+// The cache holds this space's raw events, not a rendered snapshot: on a hit the
+// display is rebuilt with buildCalendarDisplay so live/upcoming/completed are
+// classified against the current time, exactly as for a fresh fetch.
 function getFallbackWithCache(spaceId) {
   if (typeof window !== 'undefined') {
     try {
-      const key = getCalendarCacheKey(spaceId);
-      const cachedStr = localStorage.getItem(key);
+      const cachedStr = localStorage.getItem(getCalendarCacheKey(spaceId));
       if (cachedStr) {
         const cached = JSON.parse(cachedStr);
-        if (cached && typeof cached === 'object') {
-          const cacheAge = cached.generated_at ? Date.now() - new Date(cached.generated_at).getTime() : Infinity;
+        if (cached && Array.isArray(cached.events) && cached.cached_at) {
+          const cacheAge = Date.now() - new Date(cached.cached_at).getTime();
           if (cacheAge < MAX_CACHE_AGE_MS) {
             console.warn('[fetchCalendar] Network offline or error. Serving cached calendar.');
-            return {
-              ...cached,
-              // live_event is a snapshot: keep it only while its end time is still ahead.
-              live_event: isStillLive(cached.live_event) ? cached.live_event : null,
-              upcoming_events: (cached.upcoming_events || []).filter(
-                (e) => !e.starts_at || new Date(e.starts_at).getTime() > Date.now()
-              ),
-            };
-          } else {
-            console.warn('[fetchCalendar] Cached calendar expired (> 72h).');
+            return buildCalendarDisplay(cached.events, { spaceId });
           }
+          console.warn('[fetchCalendar] Cached calendar expired (> 72h).');
         }
       }
     } catch (e) {
@@ -104,8 +92,6 @@ async function fetchEventPage(apiUrl, path, spaceId) {
       }
     );
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
       console.error(`[fetchCalendar] HTTP ${response.status} on ${path} — ${response.statusText}`);
       return null;
@@ -126,8 +112,6 @@ async function fetchEventPage(apiUrl, path, spaceId) {
 
     return json.data;
   } catch (error) {
-    clearTimeout(timeoutId);
-
     if (error.name === 'AbortError') {
       console.error(`[fetchCalendar] Request to ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`);
     } else {
@@ -135,6 +119,8 @@ async function fetchEventPage(apiUrl, path, spaceId) {
     }
 
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -194,11 +180,16 @@ export const fetchCalendarDisplay = async (spaceId) => {
     if (event && event.id != null) merged.set(event.id, event);
   }
 
-  const display = buildCalendarDisplay([...merged.values()], { spaceId });
-  if (display && display.generated_at && typeof window !== 'undefined') {
+  const spaceEvents = [...merged.values()].filter((e) => String(e.spaceId) === String(spaceId));
+  if (typeof window !== 'undefined') {
     try {
-      localStorage.setItem(getCalendarCacheKey(spaceId), JSON.stringify(display));
-    } catch (e) {}
+      localStorage.setItem(
+        getCalendarCacheKey(spaceId),
+        JSON.stringify({ cached_at: new Date().toISOString(), events: spaceEvents })
+      );
+    } catch (e) {
+      // Ignore quota errors
+    }
   }
-  return display;
+  return buildCalendarDisplay(spaceEvents, { spaceId });
 };

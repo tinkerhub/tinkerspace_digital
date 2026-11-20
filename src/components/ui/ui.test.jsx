@@ -3,7 +3,7 @@ import React from 'react';
 import { render } from 'preact/compat';
 import { act } from 'preact/test-utils';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './select';
-import { Dialog, DialogContent, DialogTrigger } from './dialog';
+import { Dialog, DialogContent, DialogTrigger, DialogTitle } from './dialog';
 
 describe('UI Primitives: Select', () => {
   it('renders native select with dynamic placeholder from SelectValue', async () => {
@@ -117,6 +117,65 @@ describe('UI Primitives: Dialog', () => {
 
     container.querySelector('dialog').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    document.body.removeChild(container);
+  });
+
+  it('Escape (cancel) is prevented and routed through onOpenChange so `open` stays authoritative', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onOpenChange = vi.fn();
+
+    await act(async () => {
+      render(
+        <Dialog open={true} onOpenChange={onOpenChange}>
+          <DialogContent>body</DialogContent>
+        </Dialog>,
+        container
+      );
+    });
+
+    const cancel = new Event('cancel', { cancelable: true });
+    container.querySelector('dialog').dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    document.body.removeChild(container);
+  });
+
+  it('labels the dialog by its title and preserves an explicit aria-label', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    await act(async () => {
+      render(
+        <Dialog open={true} onOpenChange={() => {}}>
+          <DialogContent>
+            <DialogTitle>Add new space</DialogTitle>
+          </DialogContent>
+        </Dialog>,
+        container
+      );
+    });
+
+    const dialogEl = container.querySelector('dialog');
+    const title = container.querySelector('h3');
+    expect(title.id).toBeTruthy();
+    expect(dialogEl.getAttribute('aria-labelledby')).toBe(title.id);
+
+    await act(async () => {
+      render(
+        <Dialog open={true} onOpenChange={() => {}}>
+          <DialogContent aria-label="Custom label">
+            <DialogTitle>Add new space</DialogTitle>
+          </DialogContent>
+        </Dialog>,
+        container
+      );
+    });
+    const relabelled = container.querySelector('dialog');
+    expect(relabelled.getAttribute('aria-label')).toBe('Custom label');
+    expect(relabelled.hasAttribute('aria-labelledby')).toBe(false);
 
     document.body.removeChild(container);
   });

@@ -6,21 +6,18 @@ import DISPLAY_CONFIG from './utils/constants/displayConfig';
 import useDisplayOrchestrator from './hooks/useDisplayOrchestrator';
 import useGridLayout from './hooks/useGridLayout';
 import useScreenConfig from './hooks/useScreenConfig';
+import useCalendarData from './hooks/useCalendarData';
 import Header from './components/layout/Header';
 import PaginatedCardGrid from './components/layout/PaginatedCardGrid';
 import CalendarDashboard from './components/layout/CalendarDashboard';
-import TinkerHubMascot from './components/mascot/TinkerHubMascot';
+import FallbackScreen from './components/layout/FallbackScreen';
+// import TinkerHubMascot from './components/mascot/TinkerHubMascot'; // Mascot (Hidden for now) — replaced with a static sticker below
 import UnclaimedScreen from './components/kiosk/UnclaimedScreen';
 import { initKioskWatchdog } from './utils/kiosk/kioskWatchdog';
 import { startClock, stopClock } from './signals/clockSignal';
 import { startWeatherPolling, stopWeatherPolling } from './signals/weatherSignal';
 
 const { VIEWS } = DISPLAY_CONFIG;
-
-// Constants matching those in PaginatedCardGrid
-const CARD_WIDTH = 211;
-const CARD_HEIGHT = 257;
-const GAP = 32;
 
 function App() {
     const [data, setData] = useState([]);
@@ -31,20 +28,44 @@ function App() {
     const [isDarkMode, setIsDarkMode] = useState(false);
     const [manualTheme, setManualTheme] = useState(null);
 
-    // Calculate layout here to determine totalPages for orchestrator
-    const { cols, rows } = useGridLayout(CARD_WIDTH, CARD_HEIGHT, GAP);
-    const cardsPerPage = getMakerCardsPerPage(cols, rows);
-    const totalPages = Math.ceil(data.length / cardsPerPage) || 1;
-
     // ── Screen identity / admin-configured space + durations ──────
-    const { status: screenStatus, code: screenCode, spaceId, calendarDurationMs, makerDurationMs } = useScreenConfig();
+    const {
+        status: screenStatus,
+        code: screenCode,
+        spaceId,
+        calendarDurationMs,
+        makersDurationMs,
+        calendarEnabled,
+        makersEnabled,
+    } = useScreenConfig();
+
+    // Calculate layout here to determine makerPages for the orchestrator.
+    const { cols, rows } = useGridLayout(data.length);
+    const cardsPerPage = getMakerCardsPerPage(cols, rows);
+    const makerPages = Math.ceil(data.length / cardsPerPage) || 1;
+
+    // ── Calendar data (lifted up from CalendarDashboard so its event count
+    // is visible here for the orchestrator, without a second fetch/poll) ──
+    const { calendarEvents, ...calendarViewData } = useCalendarData(spaceId);
+    const [calendarPages, setCalendarPages] = useState(1);
 
     // ── Display Orchestration Engine ─────────────────────────────
-    const { currentView } = useDisplayOrchestrator(data.length, totalPages, hasFetched, makerDurationMs, calendarDurationMs);
+    const { currentView } = useDisplayOrchestrator({
+        makerCount: data.length,
+        makerPages,
+        calendarEventCount: calendarEvents.length,
+        calendarPages,
+        hasFetched,
+        calendarEnabled,
+        makersEnabled,
+        makersDurationMs,
+        calendarDurationMs,
+    });
     const showMakers = currentView === VIEWS.MAKERS;
     const showCalendar = currentView === VIEWS.CALENDAR;
+    const showFallback = currentView === VIEWS.FALLBACK;
 
-    // ── Screen Wake Lock (with visibilitychange auto-recovery) ───
+    // ── Screen Wake Lock (re-requested when the tab becomes visible again) ───
     useEffect(() => {
         let wakeLockSentinel = null;
         const requestWakeLock = async () => {
@@ -52,7 +73,7 @@ function App() {
                 try {
                     wakeLockSentinel = await navigator.wakeLock.request('screen');
                 } catch (err) {
-                    // Ignored on platforms without support or user gesture restriction
+                    // Unsupported platform or request refused
                 }
             }
         };
@@ -60,24 +81,18 @@ function App() {
         requestWakeLock();
 
         const handleVisibilityChange = () => {
-            if (document.visibilityState === 'visible') {
-                requestWakeLock();
-            }
+            if (document.visibilityState === 'visible') requestWakeLock();
         };
 
         document.addEventListener('visibilitychange', handleVisibilityChange);
         return () => {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
-            if (wakeLockSentinel) {
-                wakeLockSentinel.release().catch(() => {});
-            }
+            if (wakeLockSentinel) wakeLockSentinel.release().catch(() => {});
         };
     }, []);
 
-    // ── Kiosk Watchdog (24/7 Signage Guardian) ──────────────────
-    useEffect(() => {
-        return initKioskWatchdog();
-    }, []);
+    // ── Kiosk watchdog: 04:00 reload + connectivity events ───────
+    useEffect(() => initKioskWatchdog(), []);
 
     // Clock/weather timers run only while the kiosk view is mounted (not on /admin).
     useEffect(() => {
@@ -89,40 +104,35 @@ function App() {
         };
     }, []);
 
-    // ── Maker Ingestion Loop with Race-Condition Guard ──────────
     useEffect(() => {
+        // Don't fetch (or display) maker data until this screen is claimed —
+        // any link opened on any device is otherwise a free peek at the roster.
+        if (screenStatus !== 'claimed') return;
+
+        // Ignore responses that arrive after the space/status changed or on unmount.
         let isCurrent = true;
 
         const fetchRecords = async () => {
             try {
-                const records = await fetchData(spaceId); 
-                if (isCurrent) {
-                    setData(removeDuplicates(records));
-                }
+                const records = await fetchData(spaceId);
+                if (isCurrent) setData(removeDuplicates(records));
             } catch (error) {
                 console.error('Fetch failed:', error);
             } finally {
-                if (isCurrent) {
-                    setHasFetched(true);
-                }
+                if (isCurrent) setHasFetched(true);
             }
         };
 
         fetchRecords();
         const interval = setInterval(fetchRecords, 20000);
-
-        const handleOnline = () => {
-            fetchRecords();
-        };
-
-        window.addEventListener('kiosk:online', handleOnline);
-
+        // The watchdog re-dispatches the browser's 'online' event as 'kiosk:online'.
+        window.addEventListener('kiosk:online', fetchRecords);
         return () => {
             isCurrent = false;
             clearInterval(interval);
-            window.removeEventListener('kiosk:online', handleOnline);
+            window.removeEventListener('kiosk:online', fetchRecords);
         };
-    }, [spaceId]);
+    }, [screenStatus, spaceId]);
 
     // Theme Detection Logic
     useEffect(() => {
@@ -171,11 +181,10 @@ function App() {
                     setLoadingProgress(Math.floor(currentProgress));
                     
                     // Pause for exactly 1 second at 63%
-                    const t1 = setTimeout(() => {
+                    timeouts.push(setTimeout(() => {
                         isPaused = false;
                         animationFrameId = requestAnimationFrame(updateProgress);
-                    }, 1000);
-                    timeouts.push(t1);
+                    }, 1000));
                     return; 
                 }
             } else if (currentProgress < 100) {
@@ -185,15 +194,13 @@ function App() {
                     setLoadingProgress(100);
                     
                     // Loading complete - start animations
-                    const t2 = setTimeout(() => {
+                    timeouts.push(setTimeout(() => {
                         setStartAnimation(true);
                         // Show main app shortly after vector starts moving
-                        const t3 = setTimeout(() => {
+                        timeouts.push(setTimeout(() => {
                             setIsAppReady(true);
-                        }, 500);
-                        timeouts.push(t3);
-                    }, 400);
-                    timeouts.push(t2);
+                        }, 500));
+                    }, 400));
                     return;
                 }
             }
@@ -209,7 +216,7 @@ function App() {
         };
     }, []);
 
-    if (screenStatus === 'unclaimed' || screenStatus === 'unconfigured') {
+    if (screenStatus !== 'claimed') {
         return <UnclaimedScreen code={screenCode} />;
     }
 
@@ -256,7 +263,11 @@ function App() {
                                 showMakers ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
                             }`}
                         >
-                            <PaginatedCardGrid data={data} isActive={showMakers} makerDurationMs={makerDurationMs} />
+                            <PaginatedCardGrid
+                                data={data}
+                                isActive={showMakers}
+                                makersDurationMs={makersDurationMs}
+                            />
                         </div>
 
                         {/* ── Display Orchestration: Calendar View ───────── */}
@@ -265,7 +276,21 @@ function App() {
                                 showCalendar ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
                             }`}
                         >
-                            <CalendarDashboard spaceId={spaceId} />
+                            <CalendarDashboard
+                                {...calendarViewData}
+                                calendarEvents={calendarEvents}
+                                calendarDurationMs={calendarDurationMs}
+                                onPagesChange={setCalendarPages}
+                            />
+                        </div>
+
+                        {/* ── Display Orchestration: Fallback (nothing to show) ── */}
+                        <div
+                            className={`absolute inset-0 flex flex-col transition-opacity duration-700 ease-in-out ${
+                                showFallback ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+                            }`}
+                        >
+                            <FallbackScreen />
                         </div>
                     </div>
                 </div>
@@ -314,12 +339,24 @@ function App() {
                     </button>
                     */}
 
+                    {/* Mascot (Hidden for now) — animated version, see src/components/mascot
                     <TinkerHubMascot
                         makerCount={data.length}
                         currentView={currentView}
                         isVisible={isAppReady}
                     />
+                    */}
+                    <img
+                        src="/images/dont-look-trimmed.png"
+                        alt="TinkerHub mascot sticker"
+                        className="w-28 h-28 object-contain"
+                    />
                 </div>
+
+                {/* Absolute Full-Width Bottom Marquee (Hidden for now) */}
+                {/* <div className="absolute bottom-0 left-0 w-full pointer-events-none z-50">
+                    <LedMarquee />
+                </div> */}
             </div>
         </div>
     );

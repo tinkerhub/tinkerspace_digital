@@ -3,7 +3,8 @@ import { fetchData } from './utils/api/fetchData';
 import { removeDuplicates } from './utils/helpers/removeDuplicates';
 import { getMakerCardsPerPage } from './utils/layout/makerGrid';
 import DISPLAY_CONFIG from './utils/constants/displayConfig';
-import useDisplayOrchestrator from './hooks/useDisplayOrchestrator';
+import useDisplayOrchestrator, { slideKey } from './hooks/useDisplayOrchestrator';
+import useSlides from './hooks/useSlides';
 import useGridLayout from './hooks/useGridLayout';
 import useScreenConfig from './hooks/useScreenConfig';
 import useCalendarData from './hooks/useCalendarData';
@@ -11,6 +12,7 @@ import Header from './components/layout/Header';
 import PaginatedCardGrid from './components/layout/PaginatedCardGrid';
 import CalendarDashboard from './components/layout/CalendarDashboard';
 import FallbackScreen from './components/layout/FallbackScreen';
+import WebsiteSlide from './components/layout/WebsiteSlide';
 // import TinkerHubMascot from './components/mascot/TinkerHubMascot'; // Mascot (Hidden for now) — replaced with a static sticker below
 import UnclaimedScreen from './components/kiosk/UnclaimedScreen';
 
@@ -46,12 +48,15 @@ function App() {
     const { calendarEvents, ...calendarViewData } = useCalendarData(spaceId);
     const [calendarPages, setCalendarPages] = useState(1);
 
+    const slides = useSlides(spaceId);
+
     // ── Display Orchestration Engine ─────────────────────────────
     const { currentView } = useDisplayOrchestrator({
         makerCount: data.length,
         makerPages,
         calendarEventCount: calendarEvents.length,
         calendarPages,
+        slides,
         hasFetched,
         calendarEnabled,
         makersEnabled,
@@ -253,6 +258,16 @@ function App() {
                     </div>
                 </div>
                 
+                {/* ── Display Orchestration: Website links (full screen) ───────── */}
+                {slides.map((slide) => (
+                    <WebsiteSlide
+                        key={`${slide.id}-${slide.reload_version}`}
+                        title={slide.title}
+                        url={slide.url}
+                        isActive={currentView === slideKey(slide)}
+                    />
+                ))}
+
                 {/* Bottom Quote */}
                 <div className="absolute bottom-8 left-1/2 -translate-x-1/2 pointer-events-none z-10">
                     <div className="flex items-center gap-3">

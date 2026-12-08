@@ -64,6 +64,8 @@ export default function ScreenDetailPage() {
 
   const [screen, setScreen] = useState(null);
   const [spaces, setSpaces] = useState([]);
+  const [settings, setSettings] = useState(null);
+  const [slides, setSlides] = useState([]);
   const [name, setName] = useState('');
   const [spaceId, setSpaceId] = useState(null);
   const [calendarEnabled, setCalendarEnabled] = useState(true);
@@ -72,10 +74,11 @@ export default function ScreenDetailPage() {
   const [makersDurationSec, setMakersDurationSec] = useState({ override: false, value: 0 });
 
   const load = async () => {
-    const [{ data: screenData, error: screenError }, { data: spacesData }, { data: settingsData }] = await Promise.all([
+    const [{ data: screenData, error: screenError }, { data: spacesData }, { data: settingsData }, { data: slidesData }] = await Promise.all([
       supabase.from('screens').select('*').eq('id', id).single(),
       supabase.from('spaces').select('*').order('id'),
       supabase.from('settings').select('*').single(),
+      supabase.from('slides').select('*').eq('enabled', true).order('id'),
     ]);
     if (screenError) {
       console.error('screen query failed:', screenError);
@@ -83,6 +86,8 @@ export default function ScreenDetailPage() {
     }
     setScreen(screenData);
     setSpaces(spacesData ?? []);
+    setSettings(settingsData);
+    setSlides(slidesData ?? []);
     setName(screenData.name ?? '');
     setSpaceId(screenData.space_id);
     setCalendarEnabled(screenData.calendar_enabled ?? true);
@@ -154,6 +159,24 @@ export default function ScreenDetailPage() {
       </div>
     );
   }
+
+  const durationOf = (state, globalMs, defaultSec) =>
+    state.override ? state.value : Math.round((globalMs ?? defaultSec * 1000) / 1000);
+  const rotation = [
+    makersEnabled && {
+      key: 'makers',
+      title: 'Maker grid',
+      time: `${durationOf(makersDurationSec, settings?.maker_duration_ms, 20)} sec per page`,
+    },
+    calendarEnabled && {
+      key: 'calendar',
+      title: 'Calendar',
+      time: `${durationOf(calendarDurationSec, settings?.calendar_duration_ms, 10)} sec per page`,
+    },
+    ...slides
+      .filter((slide) => slide.space_id === null || slide.space_id === spaceId)
+      .map((slide) => ({ key: slide.id, title: slide.title, time: `${slide.duration_ms / 1000} sec` })),
+  ].filter(Boolean);
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -230,6 +253,27 @@ export default function ScreenDetailPage() {
             onChange={setMakersDurationSec}
             min={1}
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Rotation</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ol className="list-decimal pl-5 text-sm">
+            {rotation.map((view) => (
+              <li key={view.key} className="py-1">
+                {view.title} <span className="text-gray-400">({view.time})</span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-xs text-gray-400">
+            Makers and Calendar are skipped when they have nothing to show.{' '}
+            <Link to="/admin/slides" className="underline">
+              Manage website links
+            </Link>
+          </p>
         </CardContent>
       </Card>
 

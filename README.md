@@ -70,6 +70,22 @@ Which TinkerSpace a display shows, and the Calendar/Makers rotation durations, a
 - Log into `/admin` (Supabase Auth), find it under **Unclaimed Screens**, claim it, and assign a space.
 - Changes (space, durations) push live to the screen via Supabase Realtime — no redeploy, no manual refresh.
 
+### Website links
+
+**Slides** in `/admin` adds websites to the rotation, after Makers and Calendar, for one space or all. Each page loads once and stays loaded; use **Reload on TVs** after a static page changes. Websites that forbid embedding (`X-Frame-Options` / `frame-ancestors`) cannot be shown. Link URLs are publicly readable, so do not use private ones.
+
+The save-time embed check needs the Edge Function: `pnpm exec supabase functions deploy check-embed`.
+
+### Admin accounts
+
+Only users listed in the `admins` table can change anything. After creating a user, run this in the Supabase SQL editor:
+
+```sql
+insert into admins (user_id) select id from auth.users where email = 'you@example.com';
+```
+
+Also turn off public signup in the hosted project's Authentication settings.
+
 ### Local setup with Supabase
 
 The Supabase CLI is a dev dependency (`pnpm add -D supabase` already run) with the schema checked into `supabase/migrations/`.

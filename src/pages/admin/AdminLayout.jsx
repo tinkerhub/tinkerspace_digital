@@ -1,12 +1,13 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Monitor, Settings, LogOut } from 'lucide-react';
+import { Monitor, Settings, LogOut, Globe } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
 import { cn } from '../../lib/utils';
 import { ToastProvider } from '../../components/ui/toast';
 
 const NAV_ITEMS = [
   { to: '/admin', end: true, label: 'Screens', icon: Monitor },
+  { to: '/admin/slides', end: false, label: 'Slides', icon: Globe },
   { to: '/admin/settings', end: false, label: 'Settings', icon: Settings },
 ];
 

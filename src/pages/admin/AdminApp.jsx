@@ -7,6 +7,7 @@ import AdminLayout from './AdminLayout';
 import ScreensPage from './ScreensPage';
 import ScreenDetailPage from './ScreenDetailPage';
 import SettingsPage from './SettingsPage';
+import SlidesPage from './SlidesPage';
 
 function ProtectedPage({ children }) {
   return (
@@ -38,6 +39,7 @@ export default function AdminApp() {
       <Route path="login" element={<Login />} />
       <Route path="" element={<ProtectedPage><ScreensPage /></ProtectedPage>} />
       <Route path="screens/:id" element={<ProtectedPage><ScreenDetailRoute /></ProtectedPage>} />
+      <Route path="slides" element={<ProtectedPage><SlidesPage /></ProtectedPage>} />
       <Route path="settings" element={<ProtectedPage><SettingsPage /></ProtectedPage>} />
       <Route path="*" element={<Navigate to="" replace />} />
     </Routes>

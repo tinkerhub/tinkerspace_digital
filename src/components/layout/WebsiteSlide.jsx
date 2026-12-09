@@ -14,7 +14,7 @@ const WebsiteSlide = ({ title, url, isActive }) => (
       src={url}
       title={title}
       sandbox="allow-scripts allow-same-origin"
-      allow="autoplay"
+      allow="autoplay; screen-wake-lock"
       className="h-full w-full border-0 bg-white"
     />
   </div>

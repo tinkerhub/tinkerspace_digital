@@ -90,7 +90,9 @@ export default function SlidesPage() {
       }
       if (error || !data?.ok) {
         const reason = data?.reason ?? 'the check service did not answer';
-        if (!window.confirm(`Could not check this link (${reason}). The TV may show a blank screen. Save anyway?`)) return;
+        // Timeouts mean the check could not run, not that the site refuses framing: save and warn.
+        if (/timed out|did not answer/i.test(reason)) showToast('Link saved, but could not be checked. Verify it on the TV.', 'error');
+        else if (!window.confirm(`Could not check this link (${reason}). The TV may show a blank screen. Save anyway?`)) return;
       }
       const table = supabase.from('slides');
       const saved = await write(draft.id ? table.update(row).eq('id', draft.id) : table.insert(row), 'Slide saved');
@@ -229,6 +231,7 @@ export default function SlidesPage() {
                   src={previewUrl}
                   title="Preview"
                   sandbox="allow-scripts allow-same-origin"
+                  allow="screen-wake-lock"
                   className="h-48 w-full rounded-md border border-gray-200 bg-white dark:border-white/10"
                 />
               )}

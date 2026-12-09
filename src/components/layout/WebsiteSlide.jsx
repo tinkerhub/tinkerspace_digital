@@ -6,8 +6,10 @@ import React from 'react';
  */
 const WebsiteSlide = ({ title, url, isActive }) => (
   <div
-    className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
-      isActive ? 'opacity-100 z-[60]' : 'opacity-0 z-0 pointer-events-none'
+    // Keep z-[60] while hidden: dropping it on exit put the header, quote and
+    // vector above the still-fading frame before the makers view appeared.
+    className={`absolute inset-0 z-[60] transition-[opacity,transform] duration-1000 ease-in-out will-change-[opacity,transform] ${
+      isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.03] pointer-events-none'
     }`}
   >
     <iframe
